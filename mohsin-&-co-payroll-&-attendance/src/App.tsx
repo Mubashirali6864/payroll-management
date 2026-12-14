@@ -314,6 +314,18 @@ function MainApp({ user, logout }: { user: User; logout: () => void }) {
     }
   };
 
+  const handleDeleteShift = async (shiftId: string) => {
+    const res = await authFetch(`/api/shifts/${shiftId}`, { method: 'DELETE' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data.error || 'Failed to delete shift.';
+      showToast(msg, 'error');
+      throw new Error(msg);
+    }
+    showToast('Shift deleted successfully.', 'success');
+    await loadData();
+  };
+
   // Global non-blocking toast system to eliminate browser alert() freezes
   const [toastMsg, setToastMsg] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
@@ -338,11 +350,14 @@ function MainApp({ user, logout }: { user: User; logout: () => void }) {
         const month = (overrideData.date || selectedDate).substring(0, 7);
         await loadPayroll(month);
       } else {
-        showToast(data.error || 'Failed to record attendance override.', 'error');
+        const errorMsg = data.error || 'Failed to record attendance override.';
+        showToast(errorMsg, 'error');
+        throw new Error(errorMsg);
       }
     } catch (err: any) {
       console.error('Override failed:', err);
       showToast(err.message || 'Network error while saving attendance override.', 'error');
+      throw err;
     }
   };
 
@@ -364,11 +379,14 @@ function MainApp({ user, logout }: { user: User; logout: () => void }) {
           }
         }
       } else {
-        showToast(data.error || 'Failed to save attendance entries.', 'error');
+        const errorMsg = data.error || 'Failed to save attendance entries.';
+        showToast(errorMsg, 'error');
+        throw new Error(errorMsg);
       }
     } catch (err: any) {
       console.error('Bulk override failed:', err);
       showToast(err.message || 'Network error while saving bulk attendance entries.', 'error');
+      throw err;
     }
   };
 
@@ -527,6 +545,7 @@ function MainApp({ user, logout }: { user: User; logout: () => void }) {
                 shiftRule={shiftRule}
                 onUpdateShiftRule={handleUpdateShiftRule}
                 onCreateShift={handleCreateShift}
+                onDeleteShift={handleDeleteShift}
                 onManualOverride={handleManualOverride}
                 onBulkAttendanceOverride={handleBulkAttendanceOverride}
                 userRole={user.role}

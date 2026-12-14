@@ -1,5 +1,6 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { DashboardMetrics, AttendanceRecord, BiometricDevice } from '../types';
+import { formatTime12h } from '../utils/timeFormat';
 import { 
   Smile,
   ClipboardList, 
@@ -21,24 +22,8 @@ interface DashboardViewProps {
   onNavigateTab: (tab: any, modelFilter?: 'all' | 'monthly_salary' | 'daily_wage') => void;
 }
 
-const formatTimeDisplay = (timeStr?: string | null): string => {
-  if (!timeStr || !timeStr.trim()) return '--:--';
-  const clean = timeStr.trim();
-  if (clean.includes('AM') || clean.includes('PM')) {
-    return clean;
-  }
-  const parts = clean.split(':');
-  if (parts.length >= 2) {
-    const h = parseInt(parts[0], 10);
-    const m = parts[1];
-    if (!isNaN(h)) {
-      const ampm = h >= 12 ? 'PM' : 'AM';
-      const displayH = h % 12 === 0 ? 12 : h % 12;
-      return `${String(displayH).padStart(2, '0')}:${m} ${ampm}`;
-    }
-  }
-  return clean;
-};
+// Times are shown in 12-hour format through the shared formatter.
+const formatTimeDisplay = formatTime12h;
 
 const getRecordTimeScore = (record: AttendanceRecord): number => {
   if (record.check_in_time && record.check_in_time.trim()) {
@@ -63,7 +48,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   devices,
   onNavigateTab
 }) => {
-  const today = new Date().toISOString().split('T')[0];
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const today = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+  const currentTime = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
   const [filterMode, setFilterMode] = useState<'punched' | 'all'>('punched');
 
   const formatNumber = (num: number) => {
@@ -122,9 +114,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <div className="flex items-center gap-2 text-xs">
           <Calendar className="w-4 h-4 text-blue-600" />
-          <span className="text-gray-400 font-medium text-[11px]">System Date:</span>
-          <span className="text-gray-800 font-bold font-mono text-xs">
-            {today}
+          <span className="text-gray-400 font-medium text-[11px]">System Date &amp; Time:</span>
+          <span className="text-gray-800 font-bold font-mono text-xs tabular-nums">
+            {today} &bull; {currentTime}
           </span>
         </div>
       </div>

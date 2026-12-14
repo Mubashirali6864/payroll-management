@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatTime12h } from '../utils/timeFormat';
 
 export type StatusVariant = 'present' | 'late' | 'absent' | 'online' | 'offline' | 'navy' | 'teal' | 'neutral' | 'weekly_off' | 'leave';
 
@@ -74,7 +75,7 @@ export const StatusChip: React.FC<StatusChipProps> = ({
     >
       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${variant.dot}`} />
       <span>{label}</span>
-      {time && <span className="opacity-75 font-mono text-[10px] ml-0.5">({time})</span>}
+      {time && <span className="opacity-75 font-mono text-[10px] ml-0.5">({formatTime12h(time)})</span>}
     </span>
   );
 };

@@ -24,7 +24,8 @@ export const updateUserSchema = z.object({
   department: z.string().optional(),
   photo_url: z.string().optional().nullable(),
   permissions: z.record(z.string(), z.record(z.string(), z.boolean())).optional(),
-  password: z.string().min(8).optional(),
+  // Empty string means "keep the current password"; the route already skips hashing it.
+  password: z.union([z.string().min(8, 'Password must be at least 8 characters'), z.literal('')]).optional(),
 });
 
 export const formatPakCnic = (val: string): string => {
@@ -78,8 +79,8 @@ export const updateShiftSchema = createShiftSchema.partial();
 export const attendanceOverrideSchema = z.object({
   employee_id: z.string().min(1),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  check_in_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, 'Invalid time format (HH:MM or HH:MM:SS)').optional().nullable(),
-  check_out_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, 'Invalid time format (HH:MM or HH:MM:SS)').optional().nullable(),
+  check_in_time: z.union([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, 'Invalid time format (HH:MM or HH:MM:SS)'), z.literal('')]).optional().nullable(),
+  check_out_time: z.union([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, 'Invalid time format (HH:MM or HH:MM:SS)'), z.literal('')]).optional().nullable(),
   status: z.enum(['present', 'late', 'absent', 'half_day', 'leave', 'weekly_off']),
   reason: z.string().min(1, 'Reason is required'),
   override_by: z.string().optional(),

@@ -293,15 +293,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentUserRole }) =
       const url = editingUser ? `/api/settings/users/${editingUser.id}` : '/api/settings/users';
       const method = editingUser ? 'PUT' : 'POST';
 
+      // Never send an empty password: it means "keep the current one".
+      const payload: any = { ...userFormData };
+      if (!payload.password) delete payload.password;
+
       const res = await authFetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(userFormData)
+        body: JSON.stringify(payload)
       });
 
       if (!res.ok) {
-        const errorData = await res.json();
-        setUserFormError(errorData.error || 'Failed to save user');
+        const errorData = await res.json().catch(() => ({} as any));
+        const fieldErrors = errorData?.details?.fieldErrors;
+        const readable = fieldErrors
+          ? Object.entries(fieldErrors)
+              .flatMap(([field, msgs]) => ((msgs as string[]) || []).map((m) => `${field}: ${m}`))
+              .join(', ')
+          : '';
+        setUserFormError(readable || errorData?.error || 'Failed to save user');
         return;
       }
 

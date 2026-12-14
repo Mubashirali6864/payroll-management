@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { AttendanceRecord, ShiftRule, Employee } from '../types';
+import { formatTime12h, formatShiftRange, formatLateDuration } from '../utils/timeFormat';
 import { 
   CalendarCheck2, 
   Clock, 
@@ -16,7 +17,8 @@ import {
   FileText,
   History,
   CalendarDays,
-  Loader2
+  Loader2,
+  Trash2
 } from 'lucide-react';
 import { StatusChip } from './StatusChip';
 import { authFetch } from '../auth/AuthContext';
@@ -29,6 +31,7 @@ interface AttendanceViewProps {
   shiftRule: ShiftRule;
   onUpdateShiftRule: (rule: ShiftRule) => void;
   onCreateShift?: (shift: Partial<ShiftRule>) => Promise<void>;
+  onDeleteShift?: (shiftId: string) => Promise<void>;
   onManualOverride: (data: {
     employee_id: string;
     date: string;
@@ -57,6 +60,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   shiftRule,
   onUpdateShiftRule,
   onCreateShift,
+  onDeleteShift,
   onManualOverride,
   onBulkAttendanceOverride,
   userRole,
@@ -97,6 +101,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     mark_absent_after_grace: true
   });
   const [isSavingShift, setIsSavingShift] = useState(false);
+  const [confirmDeleteShiftId, setConfirmDeleteShiftId] = useState<string | null>(null);
   const [shiftError, setShiftError] = useState<string | null>(null);
   const [shiftSuccessMsg, setShiftSuccessMsg] = useState<string | null>(null);
 
@@ -274,8 +279,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         const payload = dateEntries.map(entry => ({
           employee_id: multiFormEmployeeId,
           date: entry.date,
-          check_in_time: entry.status === 'weekly_off' || entry.status === 'absent' ? undefined : entry.check_in_time,
-          check_out_time: entry.status === 'weekly_off' || entry.status === 'absent' ? undefined : entry.check_out_time,
+          check_in_time: !entry.check_in_time || entry.status === 'weekly_off' || entry.status === 'absent' || entry.status === 'leave' ? undefined : entry.check_in_time,
+          check_out_time: !entry.check_out_time || entry.status === 'weekly_off' || entry.status === 'absent' || entry.status === 'leave' ? undefined : entry.check_out_time,
           status: entry.status,
           reason: entry.reason?.trim() || 'Manual Range Entry'
         }));
@@ -285,8 +290,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           await onManualOverride({
             employee_id: multiFormEmployeeId,
             date: entry.date,
-            check_in_time: entry.status === 'weekly_off' || entry.status === 'absent' ? undefined : entry.check_in_time,
-            check_out_time: entry.status === 'weekly_off' || entry.status === 'absent' ? undefined : entry.check_out_time,
+            check_in_time: !entry.check_in_time || entry.status === 'weekly_off' || entry.status === 'absent' || entry.status === 'leave' ? undefined : entry.check_in_time,
+            check_out_time: !entry.check_out_time || entry.status === 'weekly_off' || entry.status === 'absent' || entry.status === 'leave' ? undefined : entry.check_out_time,
             status: entry.status,
             reason: entry.reason?.trim() || 'Manual Range Entry'
           });
@@ -395,8 +400,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       await onManualOverride({
         employee_id: selectedRecord.employee_id,
         date: targetDate,
-        check_in_time: overrideForm.check_in_time,
-        check_out_time: overrideForm.check_out_time,
+        check_in_time: !overrideForm.check_in_time || overrideForm.status === 'weekly_off' || overrideForm.status === 'absent' || overrideForm.status === 'leave' ? undefined : overrideForm.check_in_time,
+        check_out_time: !overrideForm.check_out_time || overrideForm.status === 'weekly_off' || overrideForm.status === 'absent' || overrideForm.status === 'leave' ? undefined : overrideForm.check_out_time,
         status: overrideForm.status,
         reason: overrideForm.reason
       });
@@ -665,16 +670,16 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                     <td className="p-3.5 text-gray-600 font-medium">{r.department || 'Operations'}</td>
 
                     <td className="p-3.5 font-mono font-medium text-gray-800 tabular-nums">
-                      {r.check_in_time || '--:--'}
+                      {formatTime12h(r.check_in_time)}
                       {r.late_minutes > 0 && (
                         <span className="text-[10px] text-amber-700 font-bold ml-1.5 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                          (+{r.late_minutes}m late)
+                          (+{formatLateDuration(r.late_minutes)} late)
                         </span>
                       )}
                     </td>
 
                     <td className="p-3.5 font-mono font-medium text-gray-800 tabular-nums">
-                      {r.check_out_time || '--:--'}
+                      {formatTime12h(r.check_out_time)}
                     </td>
 
                     <td className="p-3.5 font-bold text-gray-800 font-mono tabular-nums">
@@ -839,6 +844,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                             >
                               <option value="present">Present</option>
                               <option value="late">Late</option>
+                              <option value="half_day">Half Day</option>
                               <option value="absent">Absent</option>
                               <option value="weekly_off">Weekly Off</option>
                               <option value="leave">Leave</option>
@@ -847,7 +853,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                           <td className="p-2">
                             <input
                               type="text"
-                              disabled={entry.status === 'weekly_off' || entry.status === 'absent'}
+                              disabled={entry.status === 'weekly_off' || entry.status === 'absent' || entry.status === 'leave'}
                               value={entry.check_in_time}
                               onChange={(e) => handleDateEntryChange(idx, 'check_in_time', e.target.value)}
                               placeholder="09:00:00"
@@ -857,7 +863,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                           <td className="p-2">
                             <input
                               type="text"
-                              disabled={entry.status === 'weekly_off' || entry.status === 'absent'}
+                              disabled={entry.status === 'weekly_off' || entry.status === 'absent' || entry.status === 'leave'}
                               value={entry.check_out_time}
                               onChange={(e) => handleDateEntryChange(idx, 'check_out_time', e.target.value)}
                               placeholder="17:00:00"
@@ -1010,7 +1016,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-md font-bold text-gray-900 focus:outline-none"
                     >
                       {shifts.map(s => (
-                        <option key={s.id} value={s.id}>{s.name} ({s.check_in_time} - {s.check_out_time})</option>
+                        <option key={s.id} value={s.id}>{s.name} ({formatShiftRange(s.check_in_time, s.check_out_time)})</option>
                       ))}
                     </select>
                   </div>
@@ -1079,10 +1085,59 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   </label>
                 </div>
 
-                <div className="flex justify-end gap-3 pt-4 border-t border-gray-200">
+                <div className="flex items-center justify-between gap-3 pt-4 border-t border-gray-200">
+                  <div>
+                    {onDeleteShift && shifts.length > 1 && selectedShiftForEdit?.id && (
+                      confirmDeleteShiftId === selectedShiftForEdit.id ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isSavingShift}
+                            onClick={async () => {
+                              setShiftError(null);
+                              setIsSavingShift(true);
+                              try {
+                                await onDeleteShift(selectedShiftForEdit.id);
+                                setConfirmDeleteShiftId(null);
+                                setShiftSuccessMsg('Shift deleted.');
+                                setTimeout(() => {
+                                  setIsShiftModalOpen(false);
+                                  setShiftSuccessMsg(null);
+                                }, 700);
+                              } catch (err: any) {
+                                setShiftError(err.message || 'Failed to delete shift.');
+                              } finally {
+                                setIsSavingShift(false);
+                              }
+                            }}
+                            className="px-3 py-2 rounded-md bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            Confirm Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteShiftId(null)}
+                            className="px-2 py-2 text-gray-500 hover:text-gray-700 font-semibold cursor-pointer"
+                          >
+                            Keep
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isSavingShift}
+                          onClick={() => setConfirmDeleteShiftId(selectedShiftForEdit.id)}
+                          className="px-3 py-2 rounded-md border border-rose-200 text-rose-600 hover:bg-rose-50 font-semibold cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Delete Shift
+                        </button>
+                      )
+                    )}
+                  </div>
+                  <div className="flex justify-end gap-3">
                   <button
                     type="button"
-                    onClick={() => setIsShiftModalOpen(false)}
+                    onClick={() => { setConfirmDeleteShiftId(null); setIsShiftModalOpen(false); }}
                     className="px-4 py-2 rounded-md text-gray-600 hover:text-gray-800 font-semibold cursor-pointer"
                   >
                     Cancel
@@ -1100,6 +1155,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       'Save Shift Policy'
                     )}
                   </button>
+                  </div>
                 </div>
               </form>
             ) : (

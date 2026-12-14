@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Employee, AttendanceRecord, PayrollRecord, EmployeeDocument, ShiftRule } from '../types';
 import { printFormattedDocument, escapeHtml } from '../utils/printUtils';
+import { formatTime12h, formatShiftRange, formatLateDuration } from '../utils/timeFormat';
 import { authFetch } from '../auth/AuthContext';
 import { 
   X, 
@@ -407,7 +408,7 @@ export const EmployeeDetailModal: React.FC<EmployeeDetailModalProps> = ({
       ? `<tr><td colspan="8" style="text-align: center; padding: 24px; color: #94a3b8; font-style: italic; font-family: sans-serif;">No attendance records logged for ${escapeHtml(employee.name)} in ${escapeHtml(periodTitle.toLowerCase())}.</td></tr>`
       : empRecords.map(rec => {
           const lateBadge = rec.late_minutes > 0
-            ? `<span style="color: #b45309; font-weight: 700; background: #fef3c7; padding: 1px 5px; border-radius: 4px; border: 1px solid #fde68a;">+${rec.late_minutes} mins</span>`
+            ? `<span style="color: #b45309; font-weight: 700; background: #fef3c7; padding: 1px 5px; border-radius: 4px; border: 1px solid #fde68a;">+${formatLateDuration(rec.late_minutes)}</span>`
             : (rec.status === 'present' && rec.check_in_time)
               ? `<span style="color: #047857; font-weight: 600;">On Time</span>`
               : (rec.status === 'late')
@@ -433,8 +434,8 @@ export const EmployeeDetailModal: React.FC<EmployeeDetailModalProps> = ({
           return `
             <tr>
               <td style="padding: 8px 10px; font-weight: 700; color: #1e293b; font-family: monospace;">${escapeHtml(rec.date)}</td>
-              <td style="padding: 8px 10px; font-family: monospace;">${escapeHtml(rec.check_in_time || '--:--')}</td>
-              <td style="padding: 8px 10px; font-family: monospace;">${escapeHtml(rec.check_out_time || '--:--')}</td>
+              <td style="padding: 8px 10px; font-family: monospace;">${escapeHtml(formatTime12h(rec.check_in_time))}</td>
+              <td style="padding: 8px 10px; font-family: monospace;">${escapeHtml(formatTime12h(rec.check_out_time))}</td>
               <td style="padding: 8px 10px; font-weight: 700; font-family: monospace;">${rec.hours_worked > 0 ? `${rec.hours_worked} hrs` : '--'}</td>
               <td style="padding: 8px 10px; font-family: monospace;">${lateBadge}</td>
               <td style="padding: 8px 10px;">${statusBadge}</td>
@@ -1003,10 +1004,10 @@ export const EmployeeDetailModal: React.FC<EmployeeDetailModalProps> = ({
                     <tr key={rec.id} className="hover:bg-blue-50/40 transition-colors">
                       <td className="p-3 font-bold text-gray-800 tabular-nums">{rec.date}</td>
                       <td className="p-3 font-semibold text-gray-700 tabular-nums">
-                        {rec.check_in_time || '--:--'}
+                        {formatTime12h(rec.check_in_time)}
                       </td>
                       <td className="p-3 font-semibold text-gray-700 tabular-nums">
-                        {rec.check_out_time || '--:--'}
+                        {formatTime12h(rec.check_out_time)}
                       </td>
                       <td className="p-3 font-bold text-gray-800 tabular-nums">
                         {rec.hours_worked > 0 ? `${rec.hours_worked} hrs` : '--'}
@@ -1014,7 +1015,7 @@ export const EmployeeDetailModal: React.FC<EmployeeDetailModalProps> = ({
                       <td className="p-3 font-bold tabular-nums">
                         {rec.late_minutes > 0 ? (
                           <span className="text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                            +{rec.late_minutes} mins
+                            +{formatLateDuration(rec.late_minutes)}
                           </span>
                         ) : (rec.status === 'present' && rec.check_in_time) ? (
                           <span className="text-emerald-700 font-medium font-sans">On Time</span>

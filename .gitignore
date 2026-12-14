@@ -28,7 +28,9 @@ mohsin-&-co-payroll-&-attendance/data/profile_pictures/
 # Build & Bundled outputs
 dist/
 build/
+release/
 mohsin-&-co-payroll-&-attendance/dist/
+mohsin-&-co-payroll-&-attendance/release/
 
 # Playwright & Test Artifacts
 /test-results/

@@ -313,11 +313,6 @@ function initSchemaAndSeed(database: Database): void {
     database.run("DELETE FROM attendance WHERE employee_id NOT IN (SELECT id FROM employees)");
     database.run("DELETE FROM payroll WHERE employee_id NOT IN (SELECT id FROM employees)");
     database.run("DELETE FROM payroll_adjustments WHERE employee_id NOT IN (SELECT id FROM employees)");
-
-    const countEmployees = database.exec("SELECT COUNT(*) FROM employees")[0]?.values[0][0] as number;
-    if (!countEmployees || countEmployees === 0) {
-      seedEmployeesAndAttendance(database);
-    }
   }
 }
 
@@ -342,7 +337,7 @@ function seedInitialData(database: Database): void {
 
   // 4. Audit logs
   database.run(`
-    INSERT INTO audit_logs (id, user_name, user_role, action, target, details, timestamp) VALUES
+    INSERT OR IGNORE INTO audit_logs (id, user_name, user_role, action, target, details, timestamp) VALUES
     ('log_1', 'Super Administrator', 'super_admin', 'SYSTEM_INIT', 'System', 'Initialized SQLite Payroll & Attendance Database', '${now}'),
     ('log_2', 'HR Manager', 'hr_admin', 'DEVICE_REGISTER', 'ZKTeco FaceDepot-7A', 'Registered ADMS device SN: ZK-882049102', '${now}')
   `);
@@ -404,7 +399,7 @@ function seedEmployeesAndAttendance(database: Database): void {
 
   // 6. Audit logs
   database.run(`
-    INSERT INTO audit_logs (id, user_name, user_role, action, target, details, timestamp) VALUES
+    INSERT OR IGNORE INTO audit_logs (id, user_name, user_role, action, target, details, timestamp) VALUES
     ('log_1', 'Super Administrator', 'super_admin', 'SYSTEM_INIT', 'System', 'Initialized SQLite Payroll & Attendance Database', '${now}'),
     ('log_2', 'HR Manager', 'hr_admin', 'DEVICE_REGISTER', 'ZKTeco FaceDepot-7A', 'Registered ADMS device SN: ZK-882049102', '${now}')
   `);

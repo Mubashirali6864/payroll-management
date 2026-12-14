@@ -53,20 +53,31 @@ async function startServer() {
   }
 
   // Security headers
-  app.use(helmet({
-    contentSecurityPolicy: {
-      directives: {
-        defaultSrc: ["'self'"],
-        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-        fontSrc: ["'self'", "https://fonts.gstatic.com"],
-        imgSrc: ["'self'", "data:", "https:", "blob:"],
-        mediaSrc: ["'self'", "data:", "https:", "blob:"],
-        scriptSrc: ["'self'", "'unsafe-inline'"],
-        connectSrc: ["'self'", "ws:", "wss:"],
+  // HTTPS-only directives (HSTS + upgrade-insecure-requests) are applied only when the
+  // request really arrived over HTTPS. On a plain-HTTP LAN address such as
+  // http://192.168.1.5:3000 they would force the browser to fetch assets over https://,
+  // which fails with ERR_SSL_PROTOCOL_ERROR.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const forwardedProto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim();
+    const isSecureRequest = req.secure || forwardedProto === 'https';
+
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+          fontSrc: ["'self'", "https://fonts.gstatic.com"],
+          imgSrc: ["'self'", "data:", "https:", "blob:"],
+          mediaSrc: ["'self'", "data:", "https:", "blob:"],
+          scriptSrc: ["'self'", "'unsafe-inline'"],
+          connectSrc: ["'self'", "ws:", "wss:"],
+          upgradeInsecureRequests: isSecureRequest ? [] : null,
+        },
       },
-    },
-    crossOriginEmbedderPolicy: false,
-  }));
+      strictTransportSecurity: isSecureRequest ? undefined : false,
+      crossOriginEmbedderPolicy: false,
+    })(req, res, next);
+  });
 
   // CORS configuration
   const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:3000';
@@ -241,6 +252,7 @@ async function startServer() {
     if (table === 'ATTLOG') {
       const lines = rawBody.split('\n');
       let processedPunches = 0;
+      let skippedLines = 0;
 
       for (const line of lines) {
         const trimmed = line.trim();
@@ -249,22 +261,32 @@ async function startServer() {
         // Standard ADMS ATTLOG format: PIN\tTIMESTAMP\tSTATUS\tVERIFY\tWORKCODE\tRESERVED
         // Example: 1001\t2026-08-12 09:05:00\t0\t0\t0\t0
         const parts = trimmed.split('\t');
-        if (parts.length >= 2) {
-          const empPin = parts[0].trim();
-          const timestampStr = parts[1].trim(); // "YYYY-MM-DD HH:mm:ss"
+        const empPin = parts[0]?.trim();
+        const rawTimestamp = parts[1]?.trim(); // "YYYY-MM-DD HH:mm:ss"
 
-          processBiometricPunch(empPin, timestampStr, sn);
-          processedPunches++;
+        if (!empPin || !rawTimestamp || !/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(rawTimestamp)) {
+          skippedLines++;
+          console.warn(`[ADMS] Skipped malformed punch line from SN ${sn}: "${trimmed}"`);
+          continue;
         }
+
+        const outcome = processBiometricPunch(empPin, applyDeviceClockOffset(rawTimestamp), sn);
+        console.log(`[ADMS] Punch from SN ${sn}: PIN ${empPin} at ${rawTimestamp} -> ${outcome}`);
+        processedPunches++;
       }
 
       // Update device heartbeat & stats
       const now = new Date().toISOString();
       runExec(db, 'UPDATE devices SET last_heartbeat = ?, status = ?, total_pushes = total_pushes + ? WHERE serial_number = ?', [now, 'online', processedPunches, sn]);
 
+      console.log(`[ADMS] ATTLOG from SN ${sn}: ${processedPunches} punch(es) parsed, ${skippedLines} line(s) skipped`);
       res.setHeader('Content-Type', 'text/plain');
       return res.send(`OK: ${processedPunches}`);
     }
+
+    // Non-attendance uploads (OPERLOG, options, ...) are acknowledged but create no attendance.
+    const nonAttLines = rawBody.split('\n').filter((l: string) => l.trim()).length;
+    console.log(`[ADMS] Ignored table "${table}" from SN ${sn} (${nonAttLines} line(s)). Only ATTLOG creates attendance.`);
 
     res.setHeader('Content-Type', 'text/plain');
     res.send('OK');
@@ -297,13 +319,33 @@ async function startServer() {
     return Math.max(0, Math.round((diffMinutes / 60) * 10) / 10);
   }
 
-  // Biometric Processing Logic Helper
-  function processBiometricPunch(empCodeOrPin: string, timestampStr: string, deviceSn: string) {
+  // Device clock normalisation.
+  // ZKTeco terminals can sit in a different timezone than the office. Their ADMS push
+  // carries the device wall-clock string, so a machine stuck on UTC+8 files every punch
+  // 3 hours into the future (and often onto the next day). DEVICE_CLOCK_OFFSET_MINUTES
+  // shifts punches back onto local time; set it to 0 once the device clock is correct.
+  function applyDeviceClockOffset(timestampStr: string): string {
+    const offsetMinutes = Number(process.env.DEVICE_CLOCK_OFFSET_MINUTES || '0');
+    if (!offsetMinutes || !Number.isFinite(offsetMinutes)) return timestampStr;
+
+    const match = timestampStr.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+    if (!match) return timestampStr;
+
+    const [, y, mo, d, h, mi, s] = match.map(Number);
+    const asUtc = Date.UTC(y, mo - 1, d, h, mi, s);
+    const shifted = new Date(asUtc + offsetMinutes * 60 * 1000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())} ${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}:${pad(shifted.getUTCSeconds())}`;
+  }
+
+  // Biometric Processing Logic Helper. Returns what happened to the punch for logging.
+  type PunchOutcome = 'check_in' | 'check_out' | 'debounced' | 'unknown_employee';
+  function processBiometricPunch(empCodeOrPin: string, timestampStr: string, deviceSn: string): PunchOutcome {
     // Find employee by code (e.g. EMP-1001 or 1001 or emp_001)
     let emp = queryOne(db, 'SELECT * FROM employees WHERE employee_code = ? OR employee_code = ? OR id = ?', [empCodeOrPin, `EMP-${empCodeOrPin}`, empCodeOrPin]);
     if (!emp) {
-      console.warn(`[ADMS] Received punch for unknown employee PIN/Code: ${empCodeOrPin}`);
-      return;
+      console.warn(`[ADMS] Unknown employee PIN "${empCodeOrPin}" from SN ${deviceSn}. No employee has employee_code "${empCodeOrPin}" or "EMP-${empCodeOrPin}".`);
+      return 'unknown_employee';
     }
 
     const dateParts = timestampStr.split(' ');
@@ -318,27 +360,27 @@ async function startServer() {
       mark_absent_after_grace: 1
     };
 
-    // Calculate time offset
+    // Calculate time offset relative to shift start & grace period
     const [shiftHour, shiftMin] = shift.check_in_time.split(':').map(Number);
-    const [punchHour, punchMin, punchSec] = punchTime.split(':').map(Number);
+    const [shiftOutH, shiftOutM] = (shift.check_out_time || '17:00').split(':').map(Number);
+    const [punchHour, punchMin] = punchTime.split(':').map(Number);
 
     const shiftTotalMinutes = shiftHour * 60 + shiftMin;
+    let shiftDurationMinutes = (shiftOutH * 60 + shiftOutM) - shiftTotalMinutes;
+    if (shiftDurationMinutes <= 0) shiftDurationMinutes += 24 * 60;
+
     const punchTotalMinutes = punchHour * 60 + punchMin;
     const diffMinutes = punchTotalMinutes - shiftTotalMinutes;
 
-    const graceLimitMinutes = shift.grace_period_minutes || 30;
+    const graceLimitMinutes = Number(shift.grace_period_minutes ?? 30);
 
     let status = 'present';
     let lateMins = 0;
 
-    if (diffMinutes > 0) {
-      lateMins = diffMinutes;
-      // Salaries should only be deducted for full absences, never for late arrivals or within grace
-      if (diffMinutes > graceLimitMinutes) {
-        status = 'late';
-      } else {
-        status = 'present'; // within grace period
-      }
+    // Only count late minutes past the grace period, capped at the shift duration
+    if (diffMinutes > graceLimitMinutes) {
+      status = 'late';
+      lateMins = Math.min(diffMinutes - graceLimitMinutes, shiftDurationMinutes);
     }
 
     // Check if attendance already exists for today
@@ -351,6 +393,7 @@ async function startServer() {
         INSERT INTO attendance (id, employee_id, date, check_in_time, check_out_time, status, hours_worked, late_minutes, is_manual_override, device_id)
         VALUES (?, ?, ?, ?, NULL, ?, 0, ?, 0, ?)
       `, [attId, emp.id, punchDate, punchTime, status, lateMins, deviceSn]);
+      return 'check_in';
     } else {
       // Debounce: If a punch occurs within 5 minutes of check-in, ignore it as an accidental duplicate tap
       const checkInTime = existingAtt.check_in_time || '09:00:00';
@@ -362,7 +405,7 @@ async function startServer() {
 
       if (elapsedMinutes >= 0 && elapsedMinutes < 5) {
         console.warn(`[ADMS] Debounced duplicate biometric punch for employee ${emp.id} at ${punchTime} (${elapsedMinutes}m after check-in)`);
-        return;
+        return 'debounced';
       }
 
       // Subsequent punch after debounce window = Check-Out
@@ -373,6 +416,7 @@ async function startServer() {
         SET check_out_time = ?, hours_worked = ?, device_id = ?
         WHERE employee_id = ? AND date = ?
       `, [punchTime, hoursWorked, deviceSn, emp.id, punchDate]);
+      return 'check_out';
     }
   }
 
@@ -977,6 +1021,30 @@ async function startServer() {
     res.json({ success: true });
   });
 
+  app.delete('/api/shifts/:id', authMiddleware, requirePermission('attendance', 'manage_shifts'), (req: Request, res: Response) => {
+    const { id } = req.params;
+    const existing = queryOne(db, 'SELECT * FROM shifts WHERE id = ?', [id]);
+    if (!existing) {
+      return res.status(404).json({ error: 'Shift not found' });
+    }
+
+    const remaining = queryAll(db, 'SELECT id FROM shifts WHERE id != ?', [id]);
+    if (remaining.length === 0) {
+      return res.status(400).json({ error: 'Cannot delete the only remaining shift.' });
+    }
+
+    const fallbackId = remaining.find((s: any) => s.id === 'shift_gen')?.id || remaining[0].id;
+    const assignedCount = queryOne(db, 'SELECT COUNT(*) as cnt FROM employees WHERE shift_id = ?', [id])?.cnt || 0;
+    if (assignedCount > 0) {
+      runExec(db, 'UPDATE employees SET shift_id = ? WHERE shift_id = ?', [fallbackId, id], false);
+    }
+
+    runExec(db, 'DELETE FROM shifts WHERE id = ?', [id]);
+    const user = (req as any).user as JWTPayload;
+    addAuditLog(user?.email || 'HR Admin', user?.role || 'hr_admin', 'SHIFT_DELETE', existing.name, `Deleted shift ${existing.name} (reassigned ${assignedCount} employee(s) to ${fallbackId})`);
+    res.json({ success: true, reassignedEmployees: assignedCount });
+  });
+
   // ==========================================
   // ATTENDANCE ENDPOINTS
   // ==========================================
@@ -1058,7 +1126,8 @@ async function startServer() {
     let empSql = `SELECT * FROM employees WHERE status = 'active' AND (joining_date IS NULL OR joining_date = '' OR joining_date <= ?)`;
     const empParams: any[] = [targetDate];
     if (employeeId) {
-      empSql += ` AND id = ?`;
+      empSql = `SELECT * FROM employees WHERE status = 'active' AND id = ?`;
+      empParams.length = 0;
       empParams.push(employeeId);
     }
     const activeEmployees = queryAll(db, empSql, empParams);
@@ -1132,9 +1201,12 @@ async function startServer() {
 
     for (const emp of employees) {
       // 1. Pre-joining and Post-exit check:
-      // If employee's joining_date is after this whole month, they were not employed in this month!
-      if (emp.joining_date && emp.joining_date > monthEnd) {
-        continue; // Skip employee for this month
+      // If employee's joining_date is after this whole month, they were not employed in this month (unless daily_wage with recorded attendance)!
+      if (emp.joining_date && emp.joining_date > monthEnd && emp.employment_type !== 'daily_wage') {
+        const hasAtt = queryOne(db, 'SELECT 1 FROM attendance WHERE employee_id = ? AND date LIKE ? LIMIT 1', [emp.id, `${month}%`]);
+        if (!hasAtt) {
+          continue; // Skip employee for this month
+        }
       }
 
       // If employee's exit_date is before this whole month, they had already left the company!
@@ -1143,8 +1215,9 @@ async function startServer() {
       }
 
       // 2. Joining date day in this month (PB-14 Hybrid calculation for mid-month joiners):
+      // For daily wage workers, all worked days in the month are credited regardless of mid-month registration date
       let empStartDay = 1;
-      if (emp.joining_date && emp.joining_date >= monthStart && emp.joining_date <= monthEnd) {
+      if (emp.employment_type !== 'daily_wage' && emp.joining_date && emp.joining_date >= monthStart && emp.joining_date <= monthEnd) {
         empStartDay = parseInt(emp.joining_date.split('-')[2], 10);
       }
 
@@ -1450,7 +1523,7 @@ async function startServer() {
 
     // P-01: Cannot edit attendance in a locked/approved/paid payroll period
     const monthStr = date.substring(0, 7);
-    const lockedPeriod = queryOne(db, 'SELECT status FROM payroll WHERE period_month = ? AND (status = "paid" OR status = "approved") LIMIT 1', [monthStr]);
+    const lockedPeriod = queryOne(db, 'SELECT status FROM payroll WHERE employee_id = ? AND period_month = ? AND (status = "paid" OR status = "approved") LIMIT 1', [employee_id, monthStr]);
     if (lockedPeriod) {
       return res.status(409).json({
         error: `Attendance for ${date} cannot be modified because payroll for period ${monthStr} is locked (${lockedPeriod.status}).`
@@ -1461,8 +1534,8 @@ async function startServer() {
     const shiftIn = shift?.check_in_time || '09:00';
     const shiftOut = shift?.check_out_time || '17:00';
 
-    let finalInTime = check_in_time;
-    let finalOutTime = check_out_time;
+    let finalInTime = check_in_time && typeof check_in_time === 'string' && check_in_time.trim() !== '' ? check_in_time.trim() : null;
+    let finalOutTime = check_out_time && typeof check_out_time === 'string' && check_out_time.trim() !== '' ? check_out_time.trim() : null;
 
     if (status === 'present' || status === 'late' || status === 'half_day') {
       if (!finalInTime) finalInTime = `${shiftIn}:00`.replace(/::/g, ':');
@@ -1532,7 +1605,7 @@ async function startServer() {
 
       // P-01: Locked period check
       const m = entry.date.substring(0, 7);
-      const lockedPeriod = queryOne(db, 'SELECT status FROM payroll WHERE period_month = ? AND (status = "paid" OR status = "approved") LIMIT 1', [m]);
+      const lockedPeriod = queryOne(db, 'SELECT status FROM payroll WHERE employee_id = ? AND period_month = ? AND (status = "paid" OR status = "approved") LIMIT 1', [entry.employee_id, m]);
       if (lockedPeriod) {
         return res.status(409).json({
           error: `Attendance for ${entry.date} cannot be modified because payroll for period ${m} is locked (${lockedPeriod.status}).`
@@ -1551,8 +1624,8 @@ async function startServer() {
       const shiftIn = shift?.check_in_time || '09:00';
       const shiftOut = shift?.check_out_time || '17:00';
 
-      let finalInTime = check_in_time;
-      let finalOutTime = check_out_time;
+      let finalInTime = check_in_time && typeof check_in_time === 'string' && check_in_time.trim() !== '' ? check_in_time.trim() : null;
+      let finalOutTime = check_out_time && typeof check_out_time === 'string' && check_out_time.trim() !== '' ? check_out_time.trim() : null;
 
       if (status === 'present' || status === 'late' || status === 'half_day') {
         if (!finalInTime) finalInTime = `${shiftIn}:00`.replace(/::/g, ':');

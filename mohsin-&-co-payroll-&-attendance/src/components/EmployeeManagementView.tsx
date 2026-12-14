@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Employee, EmploymentType, AttendanceRecord, PayrollRecord, ShiftRule } from '../types';
+import { formatShiftRange } from '../utils/timeFormat';
 import { authFetch } from '../auth/AuthContext';
 import { 
   Users, 
@@ -1440,11 +1441,11 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
                   >
                     {shifts.map(s => (
                       <option key={s.id} value={s.id}>
-                        {s.name} ({s.check_in_time} - {s.check_out_time}, Grace: {s.grace_period_minutes}m)
+                        {s.name} ({formatShiftRange(s.check_in_time, s.check_out_time)}, Grace: {s.grace_period_minutes}m)
                       </option>
                     ))}
                     {shifts.length === 0 && (
-                      <option value="shift_gen">Standard Morning Shift (09:00 - 17:00)</option>
+                      <option value="shift_gen">Standard Morning Shift (09:00 AM - 05:00 PM)</option>
                     )}
                   </select>
                 </div>
